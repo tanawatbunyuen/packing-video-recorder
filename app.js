@@ -1,9 +1,12 @@
+const carrierNames=["SPX Express","Flash Express","J&T Express","LEX","KEX","Thailand Post","DHL","Ninja Van","อื่น ๆ","ไม่ทราบ"];
+function detectCarrier(code){const s=String(code||"").trim().toUpperCase();const rules=[["SPX Express",/^SPXTH[A-Z0-9]+$/],["LEX",/^LEXTH[A-Z0-9]+$/],["Thailand Post",/^[A-Z]{2}[0-9]{9}TH$/],["Ninja Van",/^NJV[A-Z0-9]+$/]];return rules.find(x=>x[1].test(s))?.[0]||"ไม่ทราบ"}
+function carrierOf(x){return carrierNames.includes(x.carrier)?x.carrier:detectCarrier(x.barcode)}
 const $=id=>document.getElementById(id);let stream,recorder,chunks=[],active="",packer="",started=0,timer,root,recordingError="",stopping=false;
 const DB="pack-v14",STORE="logs",HANDLES="handles",PREFS="prefs";
 function toast(s){$("toast").textContent=s;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2500)}
 function fmt(s){s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
 function safe(s){return s.replace(/[^A-Za-z0-9ก-๙._-]+/g,"_").slice(0,100)}
-function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,2);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("logs"))d.createObjectStore("logs",{keyPath:"id",autoIncrement:true});if(!d.objectStoreNames.contains("handles"))d.createObjectStore("handles",{keyPath:"key"});if(!d.objectStoreNames.contains("prefs"))d.createObjectStore("prefs",{keyPath:"key"})};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);r.onblocked=()=>no(new Error("กรุณาปิดแท็บ Packing/Dashboard อื่นแล้วลองใหม่"))})}
+function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("logs"))d.createObjectStore("logs",{keyPath:"id",autoIncrement:true});if(!d.objectStoreNames.contains("handles"))d.createObjectStore("handles",{keyPath:"key"});if(!d.objectStoreNames.contains("prefs"))d.createObjectStore("prefs",{keyPath:"key"});if(!d.objectStoreNames.contains("history")){const history=d.createObjectStore("history",{keyPath:"id"});const cursor=r.transaction.objectStore("logs").openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){history.put({...c.value,carrier:carrierOf(c.value)});c.continue()}}}};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(new Error("กรุณาปิดแท็บ Packing/Dashboard อื่นแล้วลองใหม่"))})}
 async function put(s,v,add=false){let d=await db();return new Promise((ok,no)=>{let t=d.transaction(s,"readwrite"),r=add?t.objectStore(s).add(v):t.objectStore(s).put(v);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 async function get(s,k){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(s).objectStore(s).get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
 async function all(){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error)})}
@@ -76,7 +79,7 @@ async function start(code){
  $("formatStatus").textContent=next.mimeType.startsWith("video/mp4")?"MP4":"WebM (สำรอง)";
  next.ondataavailable=e=>{if(e.data&&e.data.size>0)chunks.push(e.data)};
  next.onerror=e=>{recordingError=e.error?.message||"MediaRecorder error";console.error("Recorder error",e);toast("บันทึกวิดีโอมีปัญหา: "+recordingError)};
- next.start(1000);recorder=next;active=code;started=Date.now();
+ next.start(1000);$("packingCarrier").value=detectCarrier(code);recorder=next;active=code;started=Date.now();
  $("quality").disabled=true;$("order").textContent=code;$("rec").hidden=false;$("stopBtn").disabled=false;$("state").textContent="RECORDING";
  clearInterval(timer);timer=setInterval(()=>{if(recorder?.state==="recording"&&!cameraLive()){$("cameraStatus").textContent="CAMERA NO SIGNAL";$("state").textContent="CAMERA ERROR";} $("timer").textContent=fmt((Date.now()-started)/1000)},500);
 }
@@ -102,14 +105,14 @@ async function stop(){
   const filename=`${safe(code)}_${safe(worker)}_${tm}.${ext}`;
   const dir=await root.getDirectoryHandle(day,{create:true}),fh=await dir.getFileHandle(filename,{create:true}),w=await fh.createWritable();
   try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(_){}throw e}
-  await put(STORE,{barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType},true);
+  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier:$("packingCarrier").value});
   toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)");
  }catch(e){
   console.error("Save recording failed",e);$("state").textContent="SAVE ERROR";toast("บันทึกไม่สำเร็จ: "+(e.message||e.name));
   // Preserve any captured chunks in memory until next recording; do not claim a successful save.
   if(current.state==="recording")try{current.stop()}catch(_){}
  }finally{
-  clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;
+  clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;$("packingCarrier").value="ไม่ทราบ";
   if($("state").textContent!=="SAVE ERROR")$("state").textContent="IDLE";if(cameraWanted&&!cameraLive())setTimeout(()=>recoverCamera("หลังบันทึกเสร็จ"),500);
   try{await render()}catch(e){console.error("Log refresh failed",e)}
   $("barcode").focus();
@@ -173,3 +176,6 @@ $("formatStatus").textContent=recordingFormats()[0]?.startsWith("video/mp4")?"MP
 $("expandVideo").onclick=()=>{const expanded=$("packingMain").classList.toggle("preview-expanded");$("expandVideo").textContent=expanded?"ย่อภาพ Live":"ขยายภาพ Live";$("expandVideo").setAttribute("aria-pressed",String(expanded));$("barcode").focus()};
 $("fullscreenVideo").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("packingMain").requestFullscreen();$("barcode").focus()}catch(e){toast("เปิดเต็มหน้าจอไม่ได้: "+e.message)}};
 document.addEventListener("fullscreenchange",()=>{$("fullscreenVideo").textContent=document.fullscreenElement?"ออกจากเต็มหน้าจอ":"เต็มหน้าจอ"});
+
+async function saveRecordingLog(v){const d=await db();try{await new Promise((ok,no)=>{const t=d.transaction([STORE,"history"],"readwrite"),r=t.objectStore(STORE).add(v);r.onsuccess=()=>t.objectStore("history").put({...v,id:r.result});t.oncomplete=ok;t.onabort=()=>no(t.error||new Error("Log transaction aborted"));t.onerror=()=>no(t.error)})}finally{d.close()}}
+for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$("packingCarrier").value="ไม่ทราบ";

@@ -70,10 +70,10 @@ async function start(code){
  const prior=(await all()).find(x=>x.barcode.toLowerCase()===code.toLowerCase());
  if(prior)return toast("Order นี้เคยบันทึกแล้ว หากต้องการอัดใหม่ให้ลบวิดีโอเดิมก่อน");
  if(typeof MediaRecorder==="undefined")return toast("Browser ไม่รองรับ MediaRecorder");
- const mime=["video/webm;codecs=vp8","video/webm"].find(x=>MediaRecorder.isTypeSupported(x));
- if(!mime)return toast("Browser ไม่รองรับการบันทึก WebM");
  const q=selectedQuality();chunks=[];recordingError="";
- const next=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:q.b});
+ let next;for(const mime of recordingFormats()){try{next=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:q.b});break}catch(e){console.warn("Unsupported recorder format",mime,e)}}
+ if(!next)return toast("Browser ไม่รองรับรูปแบบวิดีโอ");
+ $("formatStatus").textContent=next.mimeType.startsWith("video/mp4")?"MP4":"WebM (สำรอง)";
  next.ondataavailable=e=>{if(e.data&&e.data.size>0)chunks.push(e.data)};
  next.onerror=e=>{recordingError=e.error?.message||"MediaRecorder error";console.error("Recorder error",e);toast("บันทึกวิดีโอมีปัญหา: "+recordingError)};
  next.start(1000);recorder=next;active=code;started=Date.now();
@@ -93,13 +93,16 @@ async function stop(){
    ]);
   }
   if(recordingError)throw new Error(recordingError);
-  const blob=new Blob(chunks,{type:current.mimeType||"video/webm"});
+  const actualType=chunks.find(x=>x.type)?.type||current.mimeType;
+  if(!/^video\/(mp4|webm)(;|$)/i.test(actualType))throw new Error("Unknown video format");
+  const ext=actualType.toLowerCase().startsWith("video/mp4")?"mp4":"webm";
+  const blob=new Blob(chunks,{type:actualType});
   if(blob.size<1024)throw new Error("วิดีโอว่างหรือข้อมูลน้อยผิดปกติ กรุณาตรวจสอบกล้อง");
   const d=new Date(),z=n=>String(n).padStart(2,"0"),day=`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`,tm=`${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
-  const filename=`${safe(code)}_${safe(worker)}_${tm}.webm`;
+  const filename=`${safe(code)}_${safe(worker)}_${tm}.${ext}`;
   const dir=await root.getDirectoryHandle(day,{create:true}),fh=await dir.getFileHandle(filename,{create:true}),w=await fh.createWritable();
   try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(_){}throw e}
-  await put(STORE,{barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur},true);
+  await put(STORE,{barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType},true);
   toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)");
  }catch(e){
   console.error("Save recording failed",e);$("state").textContent="SAVE ERROR";toast("บันทึกไม่สำเร็จ: "+(e.message||e.name));
@@ -165,3 +168,8 @@ async function checkOldVideos(){
 async function render(){let rows=await all(),q=$("search").value.trim().toLowerCase();rows.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));if(q)rows=rows.filter(x=>x.barcode.toLowerCase().includes(q)||(x.worker||"").toLowerCase().includes(q));$("logs").innerHTML="";for(let x of rows){let r=document.createElement("div");r.className="logrow";let a=document.createElement("div");a.className="actions",p=document.createElement("button"),d=document.createElement("button");p.textContent="▶ PLAY";p.onclick=()=>play(x);d.textContent="ลบ";d.className="delete";d.onclick=()=>removeRecording(x);a.append(p,d);for(let v of [x.barcode,x.worker,new Date(x.createdAt).toLocaleString(),fmt(x.durationSeconds)]){let el=document.createElement("div");el.textContent=v;r.appendChild(el)}r.appendChild(a);$("logs").appendChild(r)}}
 $("search").oninput=render;
 (async()=>{let w=await get(PREFS,"worker");if(w?.value){$("worker").value=w.value;packer=w.value;$("currentWorker").textContent=packer;$("workerStatus").textContent="ผู้แพ็ก: "+packer}let q=await get(PREFS,"quality");$("quality").value=q?.value||"720";let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}await render();setTimeout(checkOldVideos,700)})();
+function recordingFormats(){return typeof MediaRecorder==="undefined"?[]:["video/mp4;codecs=avc1.42001f","video/mp4","video/webm;codecs=vp8","video/webm"].filter(x=>MediaRecorder.isTypeSupported(x))}
+$("formatStatus").textContent=recordingFormats()[0]?.startsWith("video/mp4")?"MP4 (พร้อมใช้งาน)":"WebM (สำรอง)";
+$("expandVideo").onclick=()=>{const expanded=$("packingMain").classList.toggle("preview-expanded");$("expandVideo").textContent=expanded?"ย่อภาพ Live":"ขยายภาพ Live";$("expandVideo").setAttribute("aria-pressed",String(expanded));$("barcode").focus()};
+$("fullscreenVideo").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("packingMain").requestFullscreen();$("barcode").focus()}catch(e){toast("เปิดเต็มหน้าจอไม่ได้: "+e.message)}};
+document.addEventListener("fullscreenchange",()=>{$("fullscreenVideo").textContent=document.fullscreenElement?"ออกจากเต็มหน้าจอ":"เต็มหน้าจอ"});

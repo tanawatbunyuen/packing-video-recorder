@@ -173,9 +173,12 @@ $("search").oninput=render;
 (async()=>{let w=await get(PREFS,"worker");if(w?.value){$("worker").value=w.value;packer=w.value;$("currentWorker").textContent=packer;$("workerStatus").textContent="ผู้แพ็ก: "+packer}let q=await get(PREFS,"quality");$("quality").value=q?.value||"720";let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}await render();setTimeout(checkOldVideos,700)})();
 function recordingFormats(){return typeof MediaRecorder==="undefined"?[]:["video/mp4;codecs=avc1.42001f","video/mp4","video/webm;codecs=vp8","video/webm"].filter(x=>MediaRecorder.isTypeSupported(x))}
 $("formatStatus").textContent=recordingFormats()[0]?.startsWith("video/mp4")?"MP4 (พร้อมใช้งาน)":"WebM (สำรอง)";
-$("expandVideo").onclick=()=>{const expanded=$("packingMain").classList.toggle("preview-expanded");$("expandVideo").textContent=expanded?"ย่อภาพ Live":"ขยายภาพ Live";$("expandVideo").setAttribute("aria-pressed",String(expanded));$("barcode").focus()};
-$("fullscreenVideo").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $("packingMain").requestFullscreen();$("barcode").focus()}catch(e){toast("เปิดเต็มหน้าจอไม่ได้: "+e.message)}};
-document.addEventListener("fullscreenchange",()=>{$("fullscreenVideo").textContent=document.fullscreenElement?"ออกจากเต็มหน้าจอ":"เต็มหน้าจอ"});
+const liveSize=$("liveSize"),liveMain=$("packingMain");let normalLiveSize="standard";
+function applyLiveSize(value){normalLiveSize=["compact","standard","large"].includes(value)?value:"standard";liveMain.dataset.liveSize=normalLiveSize;liveSize.value=normalLiveSize;try{localStorage.setItem("packingLiveSize",normalLiveSize)}catch(e){}}
+try{applyLiveSize(localStorage.getItem("packingLiveSize"))}catch(e){applyLiveSize("standard")}
+liveSize.onchange=async()=>{const value=liveSize.value;try{if(value==="full"){if(!document.fullscreenElement)await liveMain.requestFullscreen()}else{applyLiveSize(value);if(document.fullscreenElement===liveMain)await document.exitFullscreen()}}catch(e){liveSize.value=normalLiveSize;toast("ปรับหน้าจอไม่ได้: "+e.message)}finally{$("barcode").focus()}};
+document.addEventListener("fullscreenchange",()=>{liveSize.value=document.fullscreenElement===liveMain?"full":normalLiveSize});
+
 
 async function saveRecordingLog(v){const d=await db();try{await new Promise((ok,no)=>{const t=d.transaction([STORE,"history"],"readwrite"),r=t.objectStore(STORE).add(v);r.onsuccess=()=>t.objectStore("history").put({...v,id:r.result});t.oncomplete=ok;t.onabort=()=>no(t.error||new Error("Log transaction aborted"));t.onerror=()=>no(t.error)})}finally{d.close()}}
 for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$("packingCarrier").value="ไม่ทราบ";

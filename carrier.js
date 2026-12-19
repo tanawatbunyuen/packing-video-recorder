@@ -1,4 +1,4 @@
-// V3.0: Local carrier rules from user-provided sample formats.
+// V3.1: Local carrier rules from user-provided sample formats.
 // A pattern match is not a verified shipment. Numeric-only matches are suggestions.
 const CarrierDetection=(()=>{
   const UNKNOWN="ไม่ทราบ";
@@ -9,7 +9,7 @@ const CarrierDetection=(()=>{
     ["Thailand Post",/^[A-Z]{2}\d{9}TH$/],
     ["Flash Express",/^TH(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{11,12}$/],
     ["KEX",/^(?:TBK|KEX)\d{9,12}$/],
-    ["J&T Express",/^JT\d{10,13}$/],
+    ["J&T Express",/^(?:JT\d{10,13}|JTTH\d{12})$/],
     ["BEST Express",/^(?=[A-Z0-9]{14,18}$)BEX(?:TH)?\d+$/],
     ["Ninja Van",/^(?:NJV[A-Z0-9]+|NVTH(?=[A-Z0-9]*\d)[A-Z0-9]{10,12})$/]
   ];

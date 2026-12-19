@@ -1,6 +1,4 @@
-const carrierNames=["SPX Express","Flash Express","J&T Express","LEX","KEX","Thailand Post","DHL","Ninja Van","อื่น ๆ","ไม่ทราบ"];
-function detectCarrier(code){const s=String(code||"").trim().toUpperCase();const rules=[["SPX Express",/^SPXTH[A-Z0-9]+$/],["LEX",/^LEXTH[A-Z0-9]+$/],["Thailand Post",/^[A-Z]{2}[0-9]{9}TH$/],["Ninja Van",/^NJV[A-Z0-9]+$/]];return rules.find(x=>x[1].test(s))?.[0]||"ไม่ทราบ"}
-function carrierOf(x){return carrierNames.includes(x.carrier)?x.carrier:detectCarrier(x.barcode)}
+const {carrierNames,carrierOf}=CarrierDetection;
 const $=id=>document.getElementById(id);let stream,recorder,chunks=[],active="",packer="",started=0,timer,root,recordingError="",stopping=false;
 const DB="pack-v14",STORE="logs",HANDLES="handles",PREFS="prefs";
 function toast(s){$("toast").textContent=s;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2500)}
@@ -67,6 +65,15 @@ async function openCamera(){if(cameraOpening)return false;cameraOpening=true;try
 function closeCamera(){cameraWanted=false;if(recorder&&recorder.state==="recording"){toast("ปิดกล้องไม่ได้ขณะกำลังบันทึก");return false}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$("preview").srcObject=null;$("cameraStatus").textContent="CAMERA OFF";$("cameraBtn").textContent="เปิดกล้อง";focusBarcode();return true}
 $("cameraBtn").onclick=async()=>{if(stream){closeCamera()}else{cameraWanted=true;await openCamera()}}
 $("quality").onchange=async()=>{try{if(recorder&&recorder.state==="recording"){toast("เปลี่ยนคุณภาพไม่ได้ขณะกำลังบันทึก");return}await put(PREFS,{key:"quality",value:$("quality").value});if(stream){closeCamera();cameraWanted=true;await openCamera()}else{$("cameraStatus").textContent="CAMERA OFF • "+$("quality").value+"p"}}catch(e){toast("เปลี่ยนคุณภาพไม่ได้: "+e.message)}finally{focusBarcode()}}
+let activeCarrier=null;
+function showPackingCarrier(result){
+  activeCarrier=result;
+  $("packingCarrier").value=result?.carrier||"ไม่ทราบ";
+  const hint=$("carrierHint");
+  hint.textContent=result?CarrierDetection.hint(result):"พร้อมตรวจจับขนส่ง";
+  hint.dataset.carrier=result?.carrier||"ไม่ทราบ";
+  hint.dataset.source=result?.source||"idle";
+}
 async function start(code){
  if(!packer)return toast("กรุณาระบุชื่อพนักงานก่อน");
  if(!root)return toast("กรุณาเลือกโฟลเดอร์ก่อน");
@@ -81,13 +88,13 @@ async function start(code){
  $("formatStatus").textContent=next.mimeType.startsWith("video/mp4")?"MP4":"WebM (สำรอง)";
  next.ondataavailable=e=>{if(e.data&&e.data.size>0)chunks.push(e.data)};
  next.onerror=e=>{recordingError=e.error?.message||"MediaRecorder error";console.error("Recorder error",e);toast("บันทึกวิดีโอมีปัญหา: "+recordingError)};
- next.start(1000);$("packingCarrier").value=detectCarrier(code);$("packingCarrier").disabled=false;recorder=next;active=code;started=Date.now();
+ next.start(1000);showPackingCarrier(CarrierDetection.detect(code));$("packingCarrier").disabled=false;recorder=next;active=code;started=Date.now();
  $("quality").disabled=true;$("order").textContent=code;$("rec").hidden=false;$("stopBtn").disabled=false;$("state").textContent="RECORDING";
  clearInterval(timer);timer=setInterval(()=>{if(recorder?.state==="recording"&&!cameraLive()){$("cameraStatus").textContent="CAMERA NO SIGNAL";$("state").textContent="CAMERA ERROR";} $("timer").textContent=fmt((Date.now()-started)/1000)},500);
 }
 async function stop(){
  if(stopping||!recorder)return;
- stopping=true;const current=recorder,code=active,worker=packer,dur=(Date.now()-started)/1000,carrier=$("packingCarrier").value;
+ stopping=true;const current=recorder,code=active,worker=packer,dur=(Date.now()-started)/1000,carrier=$("packingCarrier").value,carrierSource=activeCarrier?.source||"unknown",carrierCandidate=activeCarrier?.candidate||"";
  $("state").textContent="SAVING";$("stopBtn").disabled=true;$("packingCarrier").disabled=true;
  try{
   if(current.state==="recording"){
@@ -107,14 +114,14 @@ async function stop(){
   const filename=`${safe(code)}_${safe(worker)}_${tm}.${ext}`;
   const dir=await root.getDirectoryHandle(day,{create:true}),fh=await dir.getFileHandle(filename,{create:true}),w=await fh.createWritable();
   try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(_){}throw e}
-  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier});
+  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier,carrierSource,carrierCandidate});
   toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)");
  }catch(e){
   console.error("Save recording failed",e);$("state").textContent="SAVE ERROR";toast("บันทึกไม่สำเร็จ: "+(e.message||e.name));
   // Preserve any captured chunks in memory until next recording; do not claim a successful save.
   if(current.state==="recording")try{current.stop()}catch(_){}
  }finally{
-  clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;$("packingCarrier").value="ไม่ทราบ";
+  clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;showPackingCarrier(null);
   if($("state").textContent!=="SAVE ERROR")$("state").textContent="IDLE";if(cameraWanted&&!cameraLive())setTimeout(()=>recoverCamera("หลังบันทึกเสร็จ"),500);
   try{await render()}catch(e){console.error("Log refresh failed",e)}
   focusBarcode();
@@ -186,5 +193,6 @@ document.addEventListener("fullscreenchange",()=>{liveSize.value=document.fullsc
 async function saveRecordingLog(v){const d=await db();try{await new Promise((ok,no)=>{const t=d.transaction([STORE,"history"],"readwrite"),r=t.objectStore(STORE).add(v);r.onsuccess=()=>t.objectStore("history").put({...v,id:r.result});t.oncomplete=ok;t.onabort=()=>no(t.error||new Error("Log transaction aborted"));t.onerror=()=>no(t.error)})}finally{d.close()}}
 for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$("packingCarrier").value="ไม่ทราบ";$("packingCarrier").disabled=true;
 // Carrier selection is optional; manual corrections must return focus to the scanner.
-$("packingCarrier").addEventListener("change",focusBarcode);
+$("packingCarrier").addEventListener("change",()=>{showPackingCarrier({carrier:$("packingCarrier").value,source:"manual",candidate:""});focusBarcode()});
+showPackingCarrier(null);
 if(document.activeElement===document.body)focusBarcode();

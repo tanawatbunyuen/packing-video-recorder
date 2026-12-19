@@ -22,3 +22,17 @@ button{background:var(--primary);border-radius:10px;padding:11px 15px;transition
 
 /* V2.8 Live view selector */
 .live-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}.live-toolbar h2{margin:0}.live-toolbar label{display:flex;align-items:center;gap:8px;margin:0;flex-wrap:wrap}.live-toolbar select{background:#eef2ff;border-color:#c7d2fe;color:#3730a3;font-weight:650;min-width:150px}#packingMain[data-live-size="compact"]{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}#packingMain[data-live-size="large"]{grid-template-columns:minmax(0,3fr) minmax(280px,1fr);max-width:none}#packingMain:fullscreen{grid-template-columns:minmax(0,3fr) minmax(280px,1fr)}@media(max-width:850px){#packingMain[data-live-size],#packingMain:fullscreen{grid-template-columns:1fr}#packingMain[data-live-size="compact"] .video{max-height:240px}}
+
+/* V3.0 Carrier status and summary colors */
+.carrier-hint{display:block;width:fit-content;max-width:100%;margin:5px 0;padding:4px 8px;border-radius:7px;background:#e2e8f0;color:#334155;font-weight:650;line-height:1.45;overflow-wrap:anywhere}
+.carrier-hint[data-source="idle"]{background:transparent;color:#64748b;padding-left:0}
+.carrier-hint[data-source="candidate"],.carrier-hint[data-source="ambiguous"]{background:#fef3c7;color:#92400e}
+.carrier-hint[data-carrier="SPX Express"],.carrier-hint[data-carrier="KEX"]{background:#ffedd5;color:#9a3412}
+.carrier-hint[data-carrier="Flash Express"],.carrier-hint[data-carrier="DHL"]{background:#fef3c7;color:#854d0e}
+.carrier-hint[data-carrier="J&T Express"],.carrier-hint[data-carrier="Thailand Post"],.carrier-hint[data-carrier="Ninja Van"]{background:#fee2e2;color:#991b1b}
+.carrier-hint[data-carrier="LEX"],.carrier-hint[data-carrier="BEST Express"]{background:#dbeafe;color:#1e40af}
+#carrierSummary .carrier-summary-card[data-carrier="SPX Express"],#carrierSummary .carrier-summary-card[data-carrier="KEX"]{border-top-color:#ea580c!important}
+#carrierSummary .carrier-summary-card[data-carrier="Flash Express"],#carrierSummary .carrier-summary-card[data-carrier="DHL"]{border-top-color:#ca8a04!important}
+#carrierSummary .carrier-summary-card[data-carrier="J&T Express"],#carrierSummary .carrier-summary-card[data-carrier="Thailand Post"],#carrierSummary .carrier-summary-card[data-carrier="Ninja Van"]{border-top-color:#dc2626!important}
+#carrierSummary .carrier-summary-card[data-carrier="LEX"],#carrierSummary .carrier-summary-card[data-carrier="BEST Express"]{border-top-color:#2563eb!important}
+#carrierSummary .carrier-summary-card[data-carrier="ไม่ทราบ"]{border-top-color:#64748b!important}

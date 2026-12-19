@@ -36,3 +36,18 @@ button{background:var(--primary);border-radius:10px;padding:11px 15px;transition
 #carrierSummary .carrier-summary-card[data-carrier="J&T Express"],#carrierSummary .carrier-summary-card[data-carrier="Thailand Post"],#carrierSummary .carrier-summary-card[data-carrier="Ninja Van"]{border-top-color:#dc2626!important}
 #carrierSummary .carrier-summary-card[data-carrier="LEX"],#carrierSummary .carrier-summary-card[data-carrier="BEST Express"]{border-top-color:#2563eb!important}
 #carrierSummary .carrier-summary-card[data-carrier="ไม่ทราบ"]{border-top-color:#64748b!important}
+
+/* V3.2: carrier column and video search */
+.head,.logrow{grid-template-columns:minmax(0,1.3fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,.55fr) minmax(0,.95fr)}
+.logrow .actions{flex-wrap:wrap}
+.logrow .carrier-hint{margin:0}
+.log-candidate,.video-unavailable{display:block;color:#64748b;font-size:11px;margin-top:4px}
+.log-candidate{color:#92400e}
+.video-search-bar{display:flex;align-items:end;flex-wrap:wrap;gap:12px;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:14px}
+.video-search-field{flex:1;min-width:min(100%,240px)}
+.video-search-bar label{margin:0 0 6px}
+.video-search-bar select{min-height:44px}
+#clearVideoSearch{background:#e0e7ff;color:#3730a3;min-height:44px}
+#searchResultCount{font-size:13px;color:#475569;margin:12px 0}
+@media(max-width:850px){.head{display:none}.logrow{grid-template-columns:1fr 1fr;gap:10px}.logrow>[data-label]:before{content:attr(data-label);display:block;font-size:11px;font-weight:650;color:#64748b;margin-bottom:3px}}
+@media(max-width:520px){.video-search-bar>div,.video-search-bar>button{width:100%}.video-search-bar select{width:100%}.dashhead,.dashrow{grid-template-columns:minmax(0,.9fr) minmax(0,1.5fr) minmax(0,.7fr) minmax(0,.55fr)}}

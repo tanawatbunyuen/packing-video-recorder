@@ -178,7 +178,25 @@ async function checkOldVideos(){
 }
 
 
-async function render(){let rows=await all(),q=$("search").value.trim().toLowerCase();rows.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));if(q)rows=rows.filter(x=>x.barcode.toLowerCase().includes(q)||(x.worker||"").toLowerCase().includes(q));$("logs").innerHTML="";for(let x of rows){let r=document.createElement("div");r.className="logrow";let a=document.createElement("div");a.className="actions",p=document.createElement("button"),d=document.createElement("button");p.textContent="▶ PLAY";p.onclick=()=>play(x);d.textContent="ลบ";d.className="delete";d.onclick=()=>removeRecording(x);a.append(p,d);for(let v of [x.barcode,x.worker,new Date(x.createdAt).toLocaleString(),fmt(x.durationSeconds)]){let el=document.createElement("div");el.textContent=v;r.appendChild(el)}r.appendChild(a);$("logs").appendChild(r)}}
+async function render(){
+ const rows=await all(),q=$("search").value.trim().toLowerCase();
+ const filtered=rows.filter(x=>!q||[x.barcode,x.worker,carrierOf(x)].some(v=>String(v??"").toLowerCase().includes(q))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+ $("logs").replaceChildren();
+ for(const x of filtered){
+  const r=document.createElement("div");r.className="logrow";
+  const result=CarrierDetection.resultFor(x);
+  for(const [label,value] of [["Barcode",x.barcode],["ผู้แพ็ก",x.worker||"-"],["ขนส่ง",result.carrier],["วันเวลา",new Date(x.createdAt).toLocaleString()],["เวลาอัด",fmt(x.durationSeconds)]]){
+   const el=document.createElement("div");el.dataset.label=label;
+   if(label==="ขนส่ง"){
+    const badge=document.createElement("span");badge.className="carrier-hint";badge.dataset.carrier=result.carrier;badge.dataset.source=result.source;badge.textContent=result.carrier;el.appendChild(badge);
+    if(result.candidate){const hint=document.createElement("small");hint.className="log-candidate";hint.textContent="คาดว่า "+result.candidate;el.appendChild(hint)}
+   }else el.textContent=value;
+   r.appendChild(el);
+  }
+  const a=document.createElement("div"),playButton=document.createElement("button"),deleteButton=document.createElement("button");
+  a.className="actions";playButton.textContent="▶ PLAY";playButton.onclick=()=>play(x);deleteButton.textContent="ลบ";deleteButton.className="delete";deleteButton.onclick=()=>removeRecording(x);a.append(playButton,deleteButton);r.appendChild(a);$("logs").appendChild(r);
+ }
+}
 $("search").oninput=render;
 (async()=>{let w=await get(PREFS,"worker");if(w?.value){$("worker").value=w.value;packer=w.value;$("currentWorker").textContent=packer;$("workerStatus").textContent="ผู้แพ็ก: "+packer}let q=await get(PREFS,"quality");$("quality").value=q?.value||"720";let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}await render();setTimeout(checkOldVideos,700)})();
 function recordingFormats(){return typeof MediaRecorder==="undefined"?[]:["video/mp4;codecs=avc1.42001f","video/mp4","video/webm;codecs=vp8","video/webm"].filter(x=>MediaRecorder.isTypeSupported(x))}

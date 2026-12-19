@@ -4,6 +4,8 @@ function carrierOf(x){return carrierNames.includes(x.carrier)?x.carrier:detectCa
 const $=id=>document.getElementById(id);let stream,recorder,chunks=[],active="",packer="",started=0,timer,root,recordingError="",stopping=false;
 const DB="pack-v14",STORE="logs",HANDLES="handles",PREFS="prefs";
 function toast(s){$("toast").textContent=s;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2500)}
+// A keyboard-wedge scanner sends keystrokes to the focused element.
+function focusBarcode(){if(!document.querySelector(".modal"))$("barcode").focus({preventScroll:true})}
 function fmt(s){s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
 function safe(s){return s.replace(/[^A-Za-z0-9ก-๙._-]+/g,"_").slice(0,100)}
 function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("logs"))d.createObjectStore("logs",{keyPath:"id",autoIncrement:true});if(!d.objectStoreNames.contains("handles"))d.createObjectStore("handles",{keyPath:"key"});if(!d.objectStoreNames.contains("prefs"))d.createObjectStore("prefs",{keyPath:"key"});if(!d.objectStoreNames.contains("history")){const history=d.createObjectStore("history",{keyPath:"id"});const cursor=r.transaction.objectStore("logs").openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){history.put({...c.value,carrier:carrierOf(c.value)});c.continue()}}}};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(new Error("กรุณาปิดแท็บ Packing/Dashboard อื่นแล้วลองใหม่"))})}
@@ -12,7 +14,7 @@ async function get(s,k){let d=await db();return new Promise((ok,no)=>{let r=d.tr
 async function all(){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error)})}
 async function del(id){let d=await db();return new Promise((ok,no)=>{let t=d.transaction(STORE,"readwrite");t.objectStore(STORE).delete(id);t.oncomplete=ok;t.onerror=()=>no(t.error)})}
 async function permission(){if(!root)return false;try{let p=await root.queryPermission({mode:"readwrite"});if(p==="granted")return true;return await root.requestPermission({mode:"readwrite"})==="granted"}catch(e){console.error("Folder permission failed:",e);toast("ไม่สามารถเข้าถึงโฟลเดอร์: "+(e.message||e.name));return false}}
-$("workerBtn").onclick=async()=>{let n=$("worker").value.trim();if(!n)return toast("กรุณาพิมพ์ชื่อพนักงาน");packer=n;$("currentWorker").textContent=n;$("workerStatus").textContent="ผู้แพ็ก: "+n;await put(PREFS,{key:"worker",value:n});$("barcode").focus()}
+$("workerBtn").onclick=async()=>{let n=$("worker").value.trim();if(!n)return toast("กรุณาพิมพ์ชื่อพนักงาน");packer=n;$("currentWorker").textContent=n;$("workerStatus").textContent="ผู้แพ็ก: "+n;await put(PREFS,{key:"worker",value:n});focusBarcode()}
 $("folderBtn").onclick=async()=>{
   try{
     if(typeof window.showDirectoryPicker!=="function"){toast("เบราว์เซอร์ไม่รองรับการเลือกโฟลเดอร์ กรุณาใช้ Chrome/Edge ผ่าน HTTPS");return}
@@ -22,7 +24,7 @@ $("folderBtn").onclick=async()=>{
     toast("เลือกโฟลเดอร์ "+selected.name+" สำเร็จ");
     try{await put(HANDLES,{key:"root",handle:selected})}
     catch(e){console.error("Folder preference save failed:",e);toast("เลือกโฟลเดอร์สำเร็จ แต่จำค่าไม่ได้: "+(e.message||e.name))}
-    $("barcode").focus();
+    focusBarcode();
   }catch(e){
     if(e.name==="AbortError")return;
     console.error("Folder selection failed:",e);
@@ -61,10 +63,10 @@ setInterval(async()=>{
   }else if(!cameraLive()||!cameraFrameFresh())await recoverCamera("ไม่มีภาพจากกล้อง");
  }catch(e){console.error("Camera health check failed",e)}finally{healthBusy=false}
 },5000);
-async function openCamera(){if(cameraOpening)return false;cameraOpening=true;try{if(stream)stream.getTracks().forEach(t=>t.stop());let q=selectedQuality();stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:q.w},height:{ideal:q.h},frameRate:{ideal:30}},audio:false});$("preview").srcObject=stream;lastFrameAt=Date.now();lastFrameTime=-1;stream.getVideoTracks().forEach(t=>{t.onended=()=>{$("cameraStatus").textContent="CAMERA DISCONNECTED";toast("กล้องถูกตัดการเชื่อมต่อ กรุณาตรวจสอบกล้อง")};t.onmute=()=>{$("cameraStatus").textContent="CAMERA NO SIGNAL";toast("กล้องหยุดส่งภาพ กรุณาตรวจสอบกล้อง")}});await $("preview").play().catch(()=>{});$("cameraStatus").textContent="CAMERA ON • "+$("quality").value+"p";$("cameraBtn").textContent="ปิดกล้อง";$("quality").disabled=false;$("barcode").focus();return true}catch(e){stream=null;toast("เปิดกล้องไม่ได้: "+e.message);return false}finally{cameraOpening=false}}
-function closeCamera(){cameraWanted=false;if(recorder&&recorder.state==="recording"){toast("ปิดกล้องไม่ได้ขณะกำลังบันทึก");return false}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$("preview").srcObject=null;$("cameraStatus").textContent="CAMERA OFF";$("cameraBtn").textContent="เปิดกล้อง";$("barcode").focus();return true}
+async function openCamera(){if(cameraOpening)return false;cameraOpening=true;try{if(stream)stream.getTracks().forEach(t=>t.stop());let q=selectedQuality();stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:q.w},height:{ideal:q.h},frameRate:{ideal:30}},audio:false});$("preview").srcObject=stream;lastFrameAt=Date.now();lastFrameTime=-1;stream.getVideoTracks().forEach(t=>{t.onended=()=>{$("cameraStatus").textContent="CAMERA DISCONNECTED";toast("กล้องถูกตัดการเชื่อมต่อ กรุณาตรวจสอบกล้อง")};t.onmute=()=>{$("cameraStatus").textContent="CAMERA NO SIGNAL";toast("กล้องหยุดส่งภาพ กรุณาตรวจสอบกล้อง")}});await $("preview").play().catch(()=>{});$("cameraStatus").textContent="CAMERA ON • "+$("quality").value+"p";$("cameraBtn").textContent="ปิดกล้อง";$("quality").disabled=false;focusBarcode();return true}catch(e){stream=null;toast("เปิดกล้องไม่ได้: "+e.message);return false}finally{cameraOpening=false}}
+function closeCamera(){cameraWanted=false;if(recorder&&recorder.state==="recording"){toast("ปิดกล้องไม่ได้ขณะกำลังบันทึก");return false}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$("preview").srcObject=null;$("cameraStatus").textContent="CAMERA OFF";$("cameraBtn").textContent="เปิดกล้อง";focusBarcode();return true}
 $("cameraBtn").onclick=async()=>{if(stream){closeCamera()}else{cameraWanted=true;await openCamera()}}
-$("quality").onchange=async()=>{if(recorder&&recorder.state==="recording"){toast("เปลี่ยนคุณภาพไม่ได้ขณะกำลังบันทึก");return}await put(PREFS,{key:"quality",value:$("quality").value});if(stream){closeCamera();cameraWanted=true;await openCamera()}else{$("cameraStatus").textContent="CAMERA OFF • "+$("quality").value+"p"}}
+$("quality").onchange=async()=>{try{if(recorder&&recorder.state==="recording"){toast("เปลี่ยนคุณภาพไม่ได้ขณะกำลังบันทึก");return}await put(PREFS,{key:"quality",value:$("quality").value});if(stream){closeCamera();cameraWanted=true;await openCamera()}else{$("cameraStatus").textContent="CAMERA OFF • "+$("quality").value+"p"}}catch(e){toast("เปลี่ยนคุณภาพไม่ได้: "+e.message)}finally{focusBarcode()}}
 async function start(code){
  if(!packer)return toast("กรุณาระบุชื่อพนักงานก่อน");
  if(!root)return toast("กรุณาเลือกโฟลเดอร์ก่อน");
@@ -79,14 +81,14 @@ async function start(code){
  $("formatStatus").textContent=next.mimeType.startsWith("video/mp4")?"MP4":"WebM (สำรอง)";
  next.ondataavailable=e=>{if(e.data&&e.data.size>0)chunks.push(e.data)};
  next.onerror=e=>{recordingError=e.error?.message||"MediaRecorder error";console.error("Recorder error",e);toast("บันทึกวิดีโอมีปัญหา: "+recordingError)};
- next.start(1000);$("packingCarrier").value=detectCarrier(code);recorder=next;active=code;started=Date.now();
+ next.start(1000);$("packingCarrier").value=detectCarrier(code);$("packingCarrier").disabled=false;recorder=next;active=code;started=Date.now();
  $("quality").disabled=true;$("order").textContent=code;$("rec").hidden=false;$("stopBtn").disabled=false;$("state").textContent="RECORDING";
  clearInterval(timer);timer=setInterval(()=>{if(recorder?.state==="recording"&&!cameraLive()){$("cameraStatus").textContent="CAMERA NO SIGNAL";$("state").textContent="CAMERA ERROR";} $("timer").textContent=fmt((Date.now()-started)/1000)},500);
 }
 async function stop(){
  if(stopping||!recorder)return;
- stopping=true;const current=recorder,code=active,worker=packer,dur=(Date.now()-started)/1000;
- $("state").textContent="SAVING";$("stopBtn").disabled=true;
+ stopping=true;const current=recorder,code=active,worker=packer,dur=(Date.now()-started)/1000,carrier=$("packingCarrier").value;
+ $("state").textContent="SAVING";$("stopBtn").disabled=true;$("packingCarrier").disabled=true;
  try{
   if(current.state==="recording"){
    try{current.requestData()}catch(e){console.warn("requestData failed",e)}
@@ -105,7 +107,7 @@ async function stop(){
   const filename=`${safe(code)}_${safe(worker)}_${tm}.${ext}`;
   const dir=await root.getDirectoryHandle(day,{create:true}),fh=await dir.getFileHandle(filename,{create:true}),w=await fh.createWritable();
   try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(_){}throw e}
-  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier:$("packingCarrier").value});
+  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier});
   toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)");
  }catch(e){
   console.error("Save recording failed",e);$("state").textContent="SAVE ERROR";toast("บันทึกไม่สำเร็จ: "+(e.message||e.name));
@@ -115,15 +117,16 @@ async function stop(){
   clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;$("packingCarrier").value="ไม่ทราบ";
   if($("state").textContent!=="SAVE ERROR")$("state").textContent="IDLE";if(cameraWanted&&!cameraLive())setTimeout(()=>recoverCamera("หลังบันทึกเสร็จ"),500);
   try{await render()}catch(e){console.error("Log refresh failed",e)}
-  $("barcode").focus();
+  focusBarcode();
  }
 }
 $("stopBtn").onclick=stop;
 let scanBusy=false;
 async function submitBarcode(){
-  if(scanBusy||stopping)return;
+  if(document.querySelector(".modal"))return;
   const field=$("barcode"),code=field.value.trim();
-  if(!code){toast("กรุณากรอก Barcode");field.focus();return}
+  if(scanBusy||stopping){field.value="";toast("กำลังประมวลผล กรุณารอให้บันทึกเสร็จแล้วสแกนอีกครั้ง");focusBarcode();return}
+  if(!code){toast("กรุณากรอก Barcode");focusBarcode();return}
   scanBusy=true;field.value="";$("scanBtn").disabled=true;
   try{
     if(recorder&&recorder.state==="recording"){
@@ -131,12 +134,12 @@ async function submitBarcode(){
       else toast("กำลังอัด "+active+" ต้องยิง Barcode เดิมเพื่อหยุด");
     }else await start(code);
   }catch(e){console.error("Barcode recording error:",e);toast("เริ่มบันทึกไม่ได้: "+(e.message||e.name||e))}
-  finally{scanBusy=false;$("scanBtn").disabled=false;field.focus()}
+  finally{scanBusy=false;$("scanBtn").disabled=false;focusBarcode()}
 }
 $("barcode").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="NumpadEnter"){e.preventDefault();submitBarcode()}});
 $("scanBtn").onclick=submitBarcode;
 async function play(x){try{if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let dir=await root.getDirectoryHandle(x.folder),fh=await dir.getFileHandle(x.filename),f=await fh.getFile(),u=URL.createObjectURL(f);window.open(u,"_blank");setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){toast("เปิดวิดีโอไม่ได้")}}
-async function removeRecording(x){if(recorder&&recorder.state==="recording")return toast("ไม่สามารถลบขณะกำลังอัด");if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let m=document.createElement("div");m.className="modal";m.innerHTML=`<div><h3>ลบวิดีโอ?</h3><p>จะลบ Order <b></b> ทั้งไฟล์วิดีโอและ Packing Log หลังจากนั้นสามารถสแกน Barcode นี้เพื่ออัดใหม่ได้</p><div class="buttons"><button id="cancel">ยกเลิก</button><button class="red" id="yes">ลบวิดีโอ</button></div></div>`;m.querySelector("b").textContent=x.barcode;document.body.appendChild(m);m.querySelector("#cancel").onclick=()=>m.remove();m.querySelector("#yes").onclick=async()=>{m.remove();try{let dir=await root.getDirectoryHandle(x.folder);try{await dir.removeEntry(x.filename)}catch(e){if(e.name!=="NotFoundError")throw e}await del(x.id);toast("ลบแล้ว สามารถสแกน "+x.barcode+" เพื่ออัดใหม่ได้");await render()}catch(e){toast("ลบไม่สำเร็จ: "+e.message)}}}
+async function removeRecording(x){if(recorder&&recorder.state==="recording")return toast("ไม่สามารถลบขณะกำลังอัด");if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let m=document.createElement("div");m.className="modal";m.innerHTML=`<div><h3>ลบวิดีโอ?</h3><p>จะลบ Order <b></b> ทั้งไฟล์วิดีโอและ Packing Log หลังจากนั้นสามารถสแกน Barcode นี้เพื่ออัดใหม่ได้</p><div class="buttons"><button id="cancel">ยกเลิก</button><button class="red" id="yes">ลบวิดีโอ</button></div></div>`;m.querySelector("b").textContent=x.barcode;document.body.appendChild(m);m.querySelector("#cancel").focus();m.querySelector("#cancel").onclick=()=>{m.remove();focusBarcode()};m.querySelector("#yes").onclick=async()=>{m.remove();try{let dir=await root.getDirectoryHandle(x.folder);try{await dir.removeEntry(x.filename)}catch(e){if(e.name!=="NotFoundError")throw e}await del(x.id);toast("ลบแล้ว สามารถสแกน "+x.barcode+" เพื่ออัดใหม่ได้");await render()}catch(e){toast("ลบไม่สำเร็จ: "+e.message)}finally{focusBarcode()}}}
 
 const OLD_DAYS=10;
 async function oldRecordings(){
@@ -163,8 +166,8 @@ async function checkOldVideos(){
   m.innerHTML=`<div><h3>พบวิดีโอเก่าเกิน 10 วัน</h3><p>พบ <b class="count"></b> รายการ (เก่าสุดประมาณ <b class="age"></b> วัน) ต้องการลบวิดีโอและ Packing Log เหล่านี้หรือไม่?</p><p><small>ระบบจะลบเฉพาะรายการที่มีอายุเกิน 10 วัน และจะถามยืนยันก่อนทุกครั้ง</small></p><div class="buttons"><button id="oldLater">ยังไม่ลบ</button><button class="red" id="oldDelete">ลบวิดีโอเก่า</button></div></div>`;
   m.querySelector(".count").textContent=rows.length;m.querySelector(".age").textContent=oldest;
   document.body.appendChild(m);
-  m.querySelector("#oldLater").onclick=()=>m.remove();
-  m.querySelector("#oldDelete").onclick=async()=>{m.remove();await deleteOldRecordings(rows)};
+  m.querySelector("#oldLater").focus();m.querySelector("#oldLater").onclick=()=>{m.remove();focusBarcode()};
+  m.querySelector("#oldDelete").onclick=async()=>{m.remove();try{await deleteOldRecordings(rows)}finally{focusBarcode()}};
 }
 
 
@@ -176,9 +179,12 @@ $("formatStatus").textContent=recordingFormats()[0]?.startsWith("video/mp4")?"MP
 const liveSize=$("liveSize"),liveMain=$("packingMain");let normalLiveSize="standard";
 function applyLiveSize(value){normalLiveSize=["compact","standard","large"].includes(value)?value:"standard";liveMain.dataset.liveSize=normalLiveSize;liveSize.value=normalLiveSize;try{localStorage.setItem("packingLiveSize",normalLiveSize)}catch(e){}}
 try{applyLiveSize(localStorage.getItem("packingLiveSize"))}catch(e){applyLiveSize("standard")}
-liveSize.onchange=async()=>{const value=liveSize.value;try{if(value==="full"){if(!document.fullscreenElement)await liveMain.requestFullscreen()}else{applyLiveSize(value);if(document.fullscreenElement===liveMain)await document.exitFullscreen()}}catch(e){liveSize.value=normalLiveSize;toast("ปรับหน้าจอไม่ได้: "+e.message)}finally{$("barcode").focus()}};
-document.addEventListener("fullscreenchange",()=>{liveSize.value=document.fullscreenElement===liveMain?"full":normalLiveSize});
+liveSize.onchange=async()=>{const value=liveSize.value;try{if(value==="full"){if(!document.fullscreenElement)await liveMain.requestFullscreen()}else{applyLiveSize(value);if(document.fullscreenElement===liveMain)await document.exitFullscreen()}}catch(e){liveSize.value=normalLiveSize;toast("ปรับหน้าจอไม่ได้: "+e.message)}finally{focusBarcode()}};
+document.addEventListener("fullscreenchange",()=>{liveSize.value=document.fullscreenElement===liveMain?"full":normalLiveSize;focusBarcode()});
 
 
 async function saveRecordingLog(v){const d=await db();try{await new Promise((ok,no)=>{const t=d.transaction([STORE,"history"],"readwrite"),r=t.objectStore(STORE).add(v);r.onsuccess=()=>t.objectStore("history").put({...v,id:r.result});t.oncomplete=ok;t.onabort=()=>no(t.error||new Error("Log transaction aborted"));t.onerror=()=>no(t.error)})}finally{d.close()}}
-for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$("packingCarrier").value="ไม่ทราบ";
+for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$("packingCarrier").value="ไม่ทราบ";$("packingCarrier").disabled=true;
+// Carrier selection is optional; manual corrections must return focus to the scanner.
+$("packingCarrier").addEventListener("change",focusBarcode);
+if(document.activeElement===document.body)focusBarcode();

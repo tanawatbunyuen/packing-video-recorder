@@ -30,15 +30,15 @@ function setup(script){
  assert.equal(unknownRow.children[2].children[0].textContent,'ไม่ทราบ');assert.match(unknownRow.children[2].children[1].textContent,/J&T Express/);
  $('search').value='flash';await originalRender();assert.equal($('logs').children.length,1);
  console.log('PASS: Packing Log carrier column, candidate and carrier search');
- const dash=setup('dashboard.js');dash.logs.push(...logs,{id:6,barcode:'TH012345678912A',carrier:'ไม่ทราบ',createdAt:new Date().toISOString()},{id:7,barcode:'TH012345678912B',carrier:'ไม่ทราบ',carrierSource:'manual',createdAt:new Date().toISOString()},{id:8,barcode:'JTTH000000000001',carrier:'ไม่ทราบ',createdAt:new Date().toISOString()});
- dash.logs.forEach((x,i)=>x.id??=i+1);dash.run('all=async()=>logs');await dash.run('render()');
+ const dash=setup('dashboard.js');const realReadRecords=dash.run('readRecords');dash.logs.push(...logs,{id:6,barcode:'TH012345678912A',carrier:'ไม่ทราบ',createdAt:new Date().toISOString()},{id:7,barcode:'TH012345678912B',carrier:'ไม่ทราบ',carrierSource:'manual',createdAt:new Date().toISOString()},{id:8,barcode:'JTTH000000000001',carrier:'ไม่ทราบ',createdAt:new Date().toISOString()});
+ dash.logs.forEach((x,i)=>x.id??=i+1);dash.run('readRecords=async()=>({live:logs,history:logs})');await dash.run('render()');
  const totals=Object.fromEntries(dash.$('carrierSummary').children.map(el=>[el.dataset.carrier,Number(el.children[1].textContent)]));
  assert.equal(totals['Flash Express'],1);assert.equal(totals['KEX'],1);assert.equal(totals['BEST Express'],1);assert.equal(totals['SPX Express'],1);assert.equal(totals['ไม่ทราบ'],2);assert.equal(totals['J&T Express'],2);assert.equal(dash.logs[5].carrier,'ไม่ทราบ');assert.equal(dash.logs[7].carrier,'ไม่ทราบ');
  dash.$('carrierFilter').value='ไม่ทราบ';await dash.run('render()');assert.equal(dash.$('dashRows').children.length,2);
  console.log('PASS: dashboard summaries, historic unknown reclassification, explicit manual unknown, numeric candidate excluded, filter');
  const prev=new Date();prev.setDate(prev.getDate()-2);
  dash.logs.push({id:9,barcode:'SPXTHOLD12345',worker:'Other Packer',filename:'past-video.mp4',carrier:'SPX Express',createdAt:prev.toISOString()},{id:10,barcode:'SPXTHDELETED123',worker:'Deleted Packer',carrier:'SPX Express',createdAt:prev.toISOString(),archived:true});
- dash.run("all=async(store)=>store==='history'?logs:logs.filter(x=>!x.archived)");
+ dash.run("readRecords=async()=>({history:logs,live:logs.filter(x=>!x.archived)})");
  dash.$('carrierFilter').value='';dash.$('videoSearch').value='spxthold';dash.$('searchScope').value='all';await dash.run('render()');
  assert.equal(dash.$('dashRows').children.length,1);assert.equal(dash.$('dashRows').children[0].children[1].children[0].textContent,'SPXTHOLD12345');assert.equal(dash.$('dashRows').children[0].children[1].children[0].disabled,false);
  assert.match(dash.$('searchResultCount').textContent,/ทุกวันที่มีประวัติ/);assert.equal(dash.$('dashCount').textContent,8);
@@ -49,4 +49,40 @@ function setup(script){
  dash.$('videoSearch').value='deleted123';await dash.run('render()');assert.equal(dash.$('dashRows').children[0].children[1].children[0].disabled,true);
  dash.$('videoSearch').value='';await dash.run('render()');assert.equal(dash.$('dashRows').children.length,8);
  console.log('PASS: video search all dates, selected day, worker, filename, carrier filter, deleted video and unchanged daily stats');
+ // A live row with no matching history was invisible in V3.2.
+ const newRow={id:11,barcode:'JTTH111111111111',worker:'Newest',carrier:'J&T Express',createdAt:new Date(Date.now()+1000).toISOString(),durationSeconds:10,liveOnly:true};
+ dash.logs.push(newRow);
+ dash.run("readRecords=async()=>({history:logs.filter(x=>!x.liveOnly),live:logs.filter(x=>!x.archived)})");
+ await dash.run('render()');
+ assert.equal(dash.$('dashCount').textContent,9);
+ assert.equal(dash.$('dashRows').children.length,9);
+ assert.equal(dash.$('dashRows').children[0].children[1].children[0].textContent,newRow.barcode);
+ assert.equal(dash.$('dashRows').children[0].children[1].children[0].disabled,false);
+ let summary=Object.fromEntries(dash.$('carrierSummary').children.map(el=>[el.dataset.carrier,Number(el.children[1].textContent)]));
+ assert.equal(summary['J&T Express'],3);assert.equal(Object.values(summary).reduce((a,b)=>a+b,0),9);
+ assert.match(dash.$('lastUpdated').textContent,/อัปเดตล่าสุด/);
+ dash.logs.push({id:12,barcode:'TH123456789012F',worker:'New',carrier:'SPX Express',createdAt:new Date(Date.now()+2000).toISOString(),liveOnly:true});
+ await dash.$('refreshDash').onclick();assert.equal(dash.$('dashCount').textContent,10);
+ assert.equal(dash.$('dashRows').children[0].children[1].children[0].textContent,'TH123456789012F');
+ summary=Object.fromEntries(dash.$('carrierSummary').children.map(el=>[el.dataset.carrier,Number(el.children[1].textContent)]));
+ assert.equal(summary['SPX Express'],2);assert.equal(Object.values(summary).reduce((a,b)=>a+b,0),10);
+ const merged=dash.run('mergeRecords([{id:1,carrier:"ไม่ทราบ"},{id:2,carrier:"KEX"}],[{id:1,carrier:"Flash Express",carrierSource:"manual"},{id:3,carrier:"DHL"}])');
+ assert.equal(merged.length,3);assert.equal(merged.find(x=>x.id===1).carrier,'Flash Express');
+ console.log('PASS: live-only row recovered, latest first, no double count, refresh totals, history manual carrier preserved');
+ // Exercise actual dual-store read/update callbacks with a fake transaction.
+ dash.run(`var fakeStores={logs:new Map([[21,{id:21,barcode:"TEST21",carrier:"ไม่ทราบ"}]]),history:new Map()};var fakeClosed=0;
+ db=async()=>({close(){fakeClosed++},transaction(names,mode){
+  const tx={objectStore(name){return {
+   getAll(){const req={result:[...fakeStores[name].values()]};Promise.resolve().then(()=>{req.onsuccess?.()});return req},
+   get(id){const req={result:fakeStores[name].get(id)};Promise.resolve().then(()=>{req.onsuccess?.()});return req},
+   put(row){fakeStores[name].set(row.id,row)}
+  }},abort(){tx.aborted=true;tx.onabort?.()}};
+  Promise.resolve().then(()=>Promise.resolve().then(()=>{if(!tx.aborted)tx.oncomplete?.()}));return tx
+ }});
+ `);
+ let snapshot=await realReadRecords();assert.equal(snapshot.live.length,1);assert.equal(snapshot.history.length,0);
+ await dash.run('saveManualCarrier(21,"KEX")');snapshot=await realReadRecords();
+ assert.equal(snapshot.live[0].carrier,"KEX");assert.equal(snapshot.history[0].carrier,"KEX");assert.equal(snapshot.history[0].carrierSource,"manual");
+ assert.equal(dash.run('fakeClosed'),3);
+ console.log('PASS: dual-store snapshot, live-only manual carrier update, database closure');
 })().catch(e=>{console.error(e);process.exitCode=1});

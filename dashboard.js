@@ -1,8 +1,18 @@
 const {carrierNames,carrierOf}=CarrierDetection;
 const $=id=>document.getElementById(id),DB="pack-v14",STORE="logs",HANDLES="handles";let root;
 function toast(s){$("toast").textContent=s;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2500)}
-function fmt(s){s=Math.floor(s||0);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
-function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("logs"))d.createObjectStore("logs",{keyPath:"id",autoIncrement:true});if(!d.objectStoreNames.contains("handles"))d.createObjectStore("handles",{keyPath:"key"});if(!d.objectStoreNames.contains("prefs"))d.createObjectStore("prefs",{keyPath:"key"});if(!d.objectStoreNames.contains("history")){const history=d.createObjectStore("history",{keyPath:"id"});const cursor=r.transaction.objectStore("logs").openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){history.put({...c.value,carrier:carrierOf(c.value)});c.continue()}}}};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(new Error("กรุณาปิดแท็บ Packing/Dashboard อื่นแล้วลองใหม่"))})}
+function fmt(s){if(s==null||!Number.isFinite(Number(s)))return "—";s=Math.floor(s||0);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+const db=FolderSync.openDB;
+const folderSync=FolderSync.create({getRoot:()=>root,open:db,detect:CarrierDetection.detect,status:t=>$("syncStatus").textContent=t});
+async function recordsWithFolder(){
+ let live=[],history=[];
+ try{({live,history}=await readRecords());$("dbStatus").textContent=""}
+ catch(e){$("dbStatus").textContent="อ่านฐานข้อมูลไม่ได้: "+e.message+" • แสดงไฟล์จาก Folder โดยตรง";
+   const f=folderSync.rows().map(r=>({...r,id:"folder:"+FolderSync.key(r),folderOnly:true}));return {live:f,history:[]};
+ }
+ return {live:FolderSync.overlay(live,history,folderSync.rows()),history};
+}
+async function syncDashboard(prompt=false){await folderSync.sync(prompt);await refreshDashboard()}
 // Read both stores in a single transaction: no partial view if a recording commits mid-refresh.
 async function readRecords(){
  const conn=await db();
@@ -41,9 +51,12 @@ async function saveManualCarrier(id,selected){
   tx.oncomplete=ok;tx.onabort=()=>no(tx.error||new Error("ไม่พบรายการหรือบันทึกไม่สำเร็จ"));tx.onerror=()=>no(tx.error||new Error("บันทึกไม่สำเร็จ"));
  })}finally{conn.close()}
 }
-async function get(s,k){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(s).objectStore(s).get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
-async function put(s,v){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(s,"readwrite").objectStore(s).put(v);r.onsuccess=()=>ok();r.onerror=()=>no(r.error)})}
-async function permission(){if(!root)return false;let p=await root.queryPermission({mode:"readwrite"});if(p==="granted")return true;return await root.requestPermission({mode:"readwrite"})==="granted"}
+async function dbRequest(store,mode,action){
+ const d=await db();try{return await new Promise((ok,no)=>{const t=d.transaction(store,mode),r=action(t.objectStore(store));t.oncomplete=()=>ok(r.result);t.onabort=()=>no(t.error||new Error("Database transaction aborted"));t.onerror=()=>no(t.error)})}finally{d.close()}
+}
+const get=(s,k)=>dbRequest(s,"readonly",o=>o.get(k));
+const put=(s,v)=>dbRequest(s,"readwrite",o=>o.put(v));
+async function permission(){if(!root)return false;let p=await root.queryPermission({mode:"read"});if(p==="granted")return true;return await root.requestPermission({mode:"read"})==="granted"}
 function localDay(iso){let d=new Date(iso),z=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
 function todayLocal(){let d=new Date(),z=n=>String(n).padStart(2,"0");return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
 async function play(x){try{if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let dir=await root.getDirectoryHandle(x.folder),fh=await dir.getFileHandle(x.filename),f=await fh.getFile(),u=URL.createObjectURL(f);window.open(u,"_blank");setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){toast("เปิดวิดีโอไม่ได้: "+e.message)}}
@@ -52,9 +65,9 @@ function dayOffset(day,n){const d=new Date(day+"T12:00:00");d.setDate(d.getDate(
 let renderSequence=0,searchTimer;
 async function render(){
  const sequence=++renderSequence;
- const day=$("dashDate").value||todayLocal(),{live,history}=await readRecords(),logs=mergeRecords(live,history),daily=logs.filter(x=>localDay(x.createdAt)===day);
+ const day=$("dashDate").value||todayLocal(),{live,history}=await recordsWithFolder(),logs=mergeRecords(live,history),daily=logs.filter(x=>localDay(x.createdAt)===day);
  if(sequence!==renderSequence)return;
- $("dashCount").textContent=daily.length;$("monthCount").textContent=logs.filter(x=>localDay(x.createdAt).slice(0,7)===day.slice(0,7)).length;$("dashDuration").textContent=fmt(daily.reduce((s,x)=>s+(x.durationSeconds||0),0));
+ $("dashCount").textContent=daily.length;$("monthCount").textContent=logs.filter(x=>localDay(x.createdAt).slice(0,7)===day.slice(0,7)).length;$("dashDuration").textContent=fmt(daily.reduce((s,x)=>s+(Number.isFinite(x.durationSeconds)?x.durationSeconds:0),0));
  const carrierCounts=new Map();for(const x of daily){const name=carrierOf(x);carrierCounts.set(name,(carrierCounts.get(name)||0)+1)}
  const summary=$("carrierSummary");summary.replaceChildren();
  for(const name of carriers){const box=document.createElement("div");box.className="carrier-summary-card";box.dataset.carrier=name;box.style.cssText="padding:12px;border:1px solid #dce2e8;border-radius:8px";const label=document.createElement("div"),count=document.createElement("strong");label.textContent=name;count.textContent=carrierCounts.get(name)||0;count.style.fontSize="24px";box.append(label,count);summary.append(box)}
@@ -66,19 +79,25 @@ async function render(){
  const liveById=new Map(live.map(x=>[x.id,x]));
  $("searchResultCount").textContent="พบ "+rows.length+" รายการ • "+(allDates?"ทุกวันที่มีประวัติ":day);
  $("dashRows").replaceChildren();$("dashEmpty").hidden=rows.length>0;$("dashEmpty").textContent=query?"ไม่พบวิดีโอที่ตรงกับการค้นหา":"ไม่พบรายการในวันที่เลือก";
- for(const x of rows){const r=document.createElement("div");r.className="dashrow";const t=document.createElement("div");t.textContent=new Date(x.createdAt).toLocaleString("th-TH",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});const cell=document.createElement("div"),l=document.createElement("button");l.className="barcode-link";l.textContent=x.barcode;l.disabled=!liveById.has(x.id);l.onclick=()=>{if(!l.disabled)play(liveById.get(x.id))};if(l.disabled)l.title="ไฟล์ถูกลบหรือไม่มี Packing Log";const select=document.createElement("select");select.style.cssText="display:block;max-width:100%;margin-top:5px";select.setAttribute("aria-label","ขนส่ง "+x.barcode);for(const name of carriers)select.add(new Option(name,name));const result=CarrierDetection.resultFor(x);select.value=result.carrier;const hint=document.createElement("small");hint.className="carrier-hint";hint.dataset.carrier=result.carrier;hint.dataset.source=result.source;hint.textContent=CarrierDetection.hint(result);select.onchange=async()=>{select.disabled=true;const selected=select.value;try{await saveManualCarrier(x.id,selected);await refreshDashboard()}catch(e){toast("บันทึกขนส่งไม่ได้: "+e.message);select.value=carrierOf(x);select.disabled=false}};cell.append(l,select,hint);if(l.disabled){const unavailable=document.createElement("small");unavailable.className="video-unavailable";unavailable.textContent="ไม่มีไฟล์ใน Packing Log";cell.append(unavailable)}const w=document.createElement("div"),d=document.createElement("div");w.textContent=x.worker||"-";d.textContent=fmt(x.durationSeconds);r.append(t,cell,w,d);$("dashRows").append(r)}
+ for(const x of rows){const r=document.createElement("div");r.className="dashrow";const t=document.createElement("div");t.textContent=new Date(x.createdAt).toLocaleString("th-TH",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});const cell=document.createElement("div"),l=document.createElement("button");l.className="barcode-link";l.textContent=x.barcode;l.disabled=!liveById.has(x.id);l.onclick=()=>{if(!l.disabled)play(liveById.get(x.id))};if(l.disabled)l.title="ไฟล์ถูกลบหรือไม่มี Packing Log";const select=document.createElement("select");select.style.cssText="display:block;max-width:100%;margin-top:5px";select.setAttribute("aria-label","ขนส่ง "+x.barcode);for(const name of carriers)select.add(new Option(name,name));const result=CarrierDetection.resultFor(x);select.value=result.carrier;select.disabled=!!x.folderOnly;const hint=document.createElement("small");hint.className="carrier-hint";hint.dataset.carrier=result.carrier;hint.dataset.source=result.source;hint.textContent=CarrierDetection.hint(result);select.onchange=async()=>{select.disabled=true;const selected=select.value;try{await saveManualCarrier(x.id,selected);await refreshDashboard()}catch(e){toast("บันทึกขนส่งไม่ได้: "+e.message);select.value=carrierOf(x);select.disabled=false}};cell.append(l,select,hint);if(x.recoveredFromFolder){const note=document.createElement("small");note.className="video-unavailable";note.textContent="กู้จาก Folder"+(x.folderOnly?" • ยังไม่ได้บันทึก Log":"");cell.append(note)}if(l.disabled){const unavailable=document.createElement("small");unavailable.className="video-unavailable";unavailable.textContent="ไม่มีไฟล์ใน Packing Log";cell.append(unavailable)}const w=document.createElement("div"),d=document.createElement("div");w.textContent=x.worker||"-";d.textContent=fmt(x.durationSeconds);r.append(t,cell,w,d);$("dashRows").append(r)}
  $("lastUpdated").textContent="อัปเดตล่าสุด "+new Date().toLocaleTimeString("th-TH");
 }
 for(const name of carriers)$("carrierFilter").add(new Option(name,name));
 async function refreshDashboard(){try{await render()}catch(e){$("lastUpdated").textContent="อัปเดตไม่สำเร็จ: "+e.message;toast(e.message)}}
-$("carrierFilter").onchange=refreshDashboard;$("refreshDash").onclick=refreshDashboard;
+$("carrierFilter").onchange=refreshDashboard;$("refreshDash").onclick=()=>syncDashboard();$("syncFolder").onclick=()=>syncDashboard(true);
 $("searchScope").onchange=refreshDashboard;
 $("videoSearch").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(refreshDashboard,150)};
 $("clearVideoSearch").onclick=()=>{clearTimeout(searchTimer);$("videoSearch").value="";$("videoSearch").focus();return refreshDashboard()};
 window.addEventListener("focus",refreshDashboard);
 // Periodic refresh while visible, without interrupting manual carrier selection.
 setInterval(()=>{if(document.hidden||document.activeElement?.closest?.("#dashRows select"))return;refreshDashboard()},10000);
-$("folderBtn").onclick=async()=>{try{root=await showDirectoryPicker({mode:"readwrite"});await put(HANDLES,{key:"root",handle:root});$("folderStatus").textContent="FOLDER: "+root.name}catch(e){}};
+setInterval(()=>{if(root&&!document.hidden&&!document.activeElement?.closest?.("#dashRows select"))syncDashboard().catch(console.error)},60000);
+$("folderBtn").onclick=async()=>{try{
+ root=await showDirectoryPicker({mode:"readwrite"});folderSync.clear();$("folderStatus").textContent="FOLDER: "+root.name;
+ try{await put(HANDLES,{key:"root",handle:root})}catch(e){toast("เลือกโฟลเดอร์ได้ แต่จำค่าไม่ได้: "+e.message)}
+ await syncDashboard();
+ }catch(e){if(e.name!=="AbortError")toast("เลือกโฟลเดอร์ไม่สำเร็จ: "+e.message)}};
 $("dashDate").value=todayLocal();$("dashDate").onchange=refreshDashboard;
-(async()=>{try{let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}}catch(e){toast("อ่านโฟลเดอร์เดิมไม่ได้: "+e.message)}await refreshDashboard()})();
-$("exportCsv").onclick=async()=>{try{const day=$("dashDate").value||todayLocal(),{live,history}=await readRecords(),logs=mergeRecords(live,history).filter(x=>localDay(x.createdAt).slice(0,7)===day.slice(0,7));const quote=v=>'"'+String(v??"").replace(/^[=+@\-\t\r\n]/,"'$&").replace(/"/g,'""')+'"';const lines=[["Date","Carrier","Videos"]];const counts=new Map();for(const x of logs){const key=localDay(x.createdAt)+"|"+carrierOf(x);counts.set(key,(counts.get(key)||0)+1)}for(const [key,n] of [...counts].sort())lines.push([...key.split("|"),n]);const url=URL.createObjectURL(new Blob(["\ufeff"+lines.map(r=>r.map(quote).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="packing-"+day.slice(0,7)+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}};
+(async()=>{try{let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}}catch(e){toast("อ่านโฟลเดอร์เดิมไม่ได้: "+e.message)}await refreshDashboard();if(root)await syncDashboard()})().catch(console.error);
+$("exportCsv").onclick=async()=>{try{const day=$("dashDate").value||todayLocal(),{live,history}=await recordsWithFolder(),logs=mergeRecords(live,history).filter(x=>localDay(x.createdAt).slice(0,7)===day.slice(0,7));const quote=v=>'"'+String(v??"").replace(/^[=+@\-\t\r\n]/,"'$&").replace(/"/g,'""')+'"';const lines=[["Date","Carrier","Videos"]];const counts=new Map();for(const x of logs){const key=localDay(x.createdAt)+"|"+carrierOf(x);counts.set(key,(counts.get(key)||0)+1)}for(const [key,n] of [...counts].sort())lines.push([...key.split("|"),n]);const url=URL.createObjectURL(new Blob(["\ufeff"+lines.map(r=>r.map(quote).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="packing-"+day.slice(0,7)+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){toast(e.message)}};
+

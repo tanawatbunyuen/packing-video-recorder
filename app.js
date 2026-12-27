@@ -4,25 +4,44 @@ const DB="pack-v14",STORE="logs",HANDLES="handles",PREFS="prefs";
 function toast(s){$("toast").textContent=s;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2500)}
 // A keyboard-wedge scanner sends keystrokes to the focused element.
 function focusBarcode(){if(!document.querySelector(".modal"))$("barcode").focus({preventScroll:true})}
-function fmt(s){s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+function fmt(s){if(s==null||!Number.isFinite(Number(s)))return "—";s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
 function safe(s){return s.replace(/[^A-Za-z0-9ก-๙._-]+/g,"_").slice(0,100)}
-function db(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,3);r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains("logs"))d.createObjectStore("logs",{keyPath:"id",autoIncrement:true});if(!d.objectStoreNames.contains("handles"))d.createObjectStore("handles",{keyPath:"key"});if(!d.objectStoreNames.contains("prefs"))d.createObjectStore("prefs",{keyPath:"key"});if(!d.objectStoreNames.contains("history")){const history=d.createObjectStore("history",{keyPath:"id"});const cursor=r.transaction.objectStore("logs").openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){history.put({...c.value,carrier:carrierOf(c.value)});c.continue()}}}};r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();ok(r.result)};r.onerror=()=>no(r.error);r.onblocked=()=>no(new Error("กรุณาปิดแท็บ Packing/Dashboard อื่นแล้วลองใหม่"))})}
-async function put(s,v,add=false){let d=await db();return new Promise((ok,no)=>{let t=d.transaction(s,"readwrite"),r=add?t.objectStore(s).add(v):t.objectStore(s).put(v);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
-async function get(s,k){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(s).objectStore(s).get(k);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
-async function all(){let d=await db();return new Promise((ok,no)=>{let r=d.transaction(STORE).objectStore(STORE).getAll();r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error)})}
-async function del(id){let d=await db();return new Promise((ok,no)=>{let t=d.transaction(STORE,"readwrite");t.objectStore(STORE).delete(id);t.oncomplete=ok;t.onerror=()=>no(t.error)})}
+const db=FolderSync.openDB;
+async function dbRequest(store,mode,action){
+ const d=await db();
+ try{return await new Promise((ok,no)=>{
+  const t=d.transaction(store,mode),r=action(t.objectStore(store));
+  t.oncomplete=()=>ok(r.result);t.onabort=()=>no(t.error||new Error("Database transaction aborted"));t.onerror=()=>no(t.error);
+ })}finally{d.close()}
+}
+const put=(s,v,add=false)=>dbRequest(s,"readwrite",o=>add?o.add(v):o.put(v));
+const get=(s,k)=>dbRequest(s,"readonly",o=>o.get(k));
+const all=()=>dbRequest(STORE,"readonly",o=>o.getAll());
+const del=id=>dbRequest(STORE,"readwrite",o=>o.delete(id));
+const folderSync=FolderSync.create({getRoot:()=>root,open:db,detect:CarrierDetection.detect,status:t=>$("syncStatus").textContent=t});
+async function currentRows(){
+ let live=[],history=[];
+ try{live=await all()}catch(e){$("dbStatus").textContent="อ่าน Packing Log ไม่ได้: "+e.message+" • แสดงไฟล์จาก Folder เท่าที่อ่านได้";return folderSync.rows().map(r=>({...r,id:"folder:"+FolderSync.key(r),folderOnly:true}))}
+ try{history=await dbRequest("history","readonly",o=>o.getAll());$("dbStatus").textContent=""}catch(e){$("dbStatus").textContent="อ่าน History ไม่ได้: "+e.message}
+ return FolderSync.overlay(live||[],history||[],folderSync.rows());
+}
+async function syncPacking(prompt=false){
+ if(recorder||stopping){if(prompt)toast("กรุณาหยุดบันทึกก่อน Sync Folder");return}
+ await folderSync.sync(prompt);await render();
+}
 async function permission(){if(!root)return false;try{let p=await root.queryPermission({mode:"readwrite"});if(p==="granted")return true;return await root.requestPermission({mode:"readwrite"})==="granted"}catch(e){console.error("Folder permission failed:",e);toast("ไม่สามารถเข้าถึงโฟลเดอร์: "+(e.message||e.name));return false}}
-$("workerBtn").onclick=async()=>{let n=$("worker").value.trim();if(!n)return toast("กรุณาพิมพ์ชื่อพนักงาน");packer=n;$("currentWorker").textContent=n;$("workerStatus").textContent="ผู้แพ็ก: "+n;await put(PREFS,{key:"worker",value:n});focusBarcode()}
+$("workerBtn").onclick=async()=>{let n=$("worker").value.trim();if(!n)return toast("กรุณาพิมพ์ชื่อพนักงาน");packer=n;$("currentWorker").textContent=n;$("workerStatus").textContent="ผู้แพ็ก: "+n;try{await put(PREFS,{key:"worker",value:n})}catch(e){toast("ใช้ชื่อได้ แต่จำค่าไม่ได้: "+e.message)}focusBarcode()}
 $("folderBtn").onclick=async()=>{
   try{
+    if(recorder||stopping)return toast("กรุณาหยุดบันทึกก่อนเปลี่ยนโฟลเดอร์");
     if(typeof window.showDirectoryPicker!=="function"){toast("เบราว์เซอร์ไม่รองรับการเลือกโฟลเดอร์ กรุณาใช้ Chrome/Edge ผ่าน HTTPS");return}
     const selected=await window.showDirectoryPicker({mode:"readwrite"});
-    root=selected;
+    root=selected;folderSync.clear();
     $("folderStatus").textContent="FOLDER: "+selected.name;
     toast("เลือกโฟลเดอร์ "+selected.name+" สำเร็จ");
     try{await put(HANDLES,{key:"root",handle:selected})}
     catch(e){console.error("Folder preference save failed:",e);toast("เลือกโฟลเดอร์สำเร็จ แต่จำค่าไม่ได้: "+(e.message||e.name))}
-    focusBarcode();
+    await syncPacking();focusBarcode();
   }catch(e){
     if(e.name==="AbortError")return;
     console.error("Folder selection failed:",e);
@@ -79,7 +98,7 @@ async function start(code){
  if(!root)return toast("กรุณาเลือกโฟลเดอร์ก่อน");
  if(!await permission())return toast("ไม่ได้รับสิทธิ์โฟลเดอร์");
  if(!cameraLive()){cameraWanted=true;const opened=await openCamera();if(!opened||!cameraLive())return toast("กล้องไม่พร้อม กรุณาตรวจสอบภาพ Preview")}
- const prior=(await all()).find(x=>x.barcode.toLowerCase()===code.toLowerCase());
+ const prior=(await currentRows()).find(x=>String(x.barcode).toLowerCase()===code.toLowerCase());
  if(prior)return toast("Order นี้เคยบันทึกแล้ว หากต้องการอัดใหม่ให้ลบวิดีโอเดิมก่อน");
  if(typeof MediaRecorder==="undefined")return toast("Browser ไม่รองรับ MediaRecorder");
  const q=selectedQuality();chunks=[];recordingError="";
@@ -114,16 +133,18 @@ async function stop(){
   const filename=`${safe(code)}_${safe(worker)}_${tm}.${ext}`;
   const dir=await root.getDirectoryHandle(day,{create:true}),fh=await dir.getFileHandle(filename,{create:true}),w=await fh.createWritable();
   try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(_){}throw e}
-  await saveRecordingLog({barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier,carrierSource,carrierCandidate});
-  toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)");
+  const row={barcode:code,worker,folder:day,filename,createdAt:d.toISOString(),durationSeconds:dur,mimeType:actualType,carrier,carrierSource,carrierCandidate};
+  try{await saveRecordingLog(row);toast("บันทึก "+code+" แล้ว ("+Math.round(blob.size/1024)+" KB)")}
+  catch(e){folderSync.remember(row);console.error("Video saved, log failed",e);$("state").textContent="LOG ERROR";toast("ไฟล์บันทึกแล้ว แต่ Log ไม่สำเร็จ กำลังกู้รายการจาก Folder");$("dbStatus").textContent="ไฟล์บันทึกแล้ว แต่ Log ไม่สำเร็จ: "+e.message}
+
  }catch(e){
   console.error("Save recording failed",e);$("state").textContent="SAVE ERROR";toast("บันทึกไม่สำเร็จ: "+(e.message||e.name));
   // Preserve any captured chunks in memory until next recording; do not claim a successful save.
   if(current.state==="recording")try{current.stop()}catch(_){}
  }finally{
   clearInterval(timer);recorder=null;active="";$("quality").disabled=false;$("rec").hidden=true;$("stopBtn").disabled=true;$("order").textContent="-";stopping=false;showPackingCarrier(null);
-  if($("state").textContent!=="SAVE ERROR")$("state").textContent="IDLE";if(cameraWanted&&!cameraLive())setTimeout(()=>recoverCamera("หลังบันทึกเสร็จ"),500);
-  try{await render()}catch(e){console.error("Log refresh failed",e)}
+  if(!["SAVE ERROR","LOG ERROR"].includes($("state").textContent))$("state").textContent="IDLE";if(cameraWanted&&!cameraLive())setTimeout(()=>recoverCamera("หลังบันทึกเสร็จ"),500);
+  try{if($("state").textContent==="LOG ERROR")await syncPacking();else await render()}catch(e){console.error("Log refresh failed",e)}
   focusBarcode();
  }
 }
@@ -145,13 +166,13 @@ async function submitBarcode(){
 }
 $("barcode").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key==="NumpadEnter"){e.preventDefault();submitBarcode()}});
 $("scanBtn").onclick=submitBarcode;
-async function play(x){try{if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let dir=await root.getDirectoryHandle(x.folder),fh=await dir.getFileHandle(x.filename),f=await fh.getFile(),u=URL.createObjectURL(f);window.open(u,"_blank");setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){toast("เปิดวิดีโอไม่ได้")}}
-async function removeRecording(x){if(recorder&&recorder.state==="recording")return toast("ไม่สามารถลบขณะกำลังอัด");if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let m=document.createElement("div");m.className="modal";m.innerHTML=`<div><h3>ลบวิดีโอ?</h3><p>จะลบ Order <b></b> ทั้งไฟล์วิดีโอและ Packing Log หลังจากนั้นสามารถสแกน Barcode นี้เพื่ออัดใหม่ได้</p><div class="buttons"><button id="cancel">ยกเลิก</button><button class="red" id="yes">ลบวิดีโอ</button></div></div>`;m.querySelector("b").textContent=x.barcode;document.body.appendChild(m);m.querySelector("#cancel").focus();m.querySelector("#cancel").onclick=()=>{m.remove();focusBarcode()};m.querySelector("#yes").onclick=async()=>{m.remove();try{let dir=await root.getDirectoryHandle(x.folder);try{await dir.removeEntry(x.filename)}catch(e){if(e.name!=="NotFoundError")throw e}await del(x.id);toast("ลบแล้ว สามารถสแกน "+x.barcode+" เพื่ออัดใหม่ได้");await render()}catch(e){toast("ลบไม่สำเร็จ: "+e.message)}finally{focusBarcode()}}}
+async function play(x){try{if(!root)return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let p=await root.queryPermission({mode:"read"});if(p!=="granted"&&await root.requestPermission({mode:"read"})!=="granted")return toast("ไม่ได้รับสิทธิ์อ่านโฟลเดอร์");let dir=await root.getDirectoryHandle(x.folder),fh=await dir.getFileHandle(x.filename),f=await fh.getFile(),u=URL.createObjectURL(f);window.open(u,"_blank");setTimeout(()=>URL.revokeObjectURL(u),60000)}catch(e){toast("เปิดวิดีโอไม่ได้")}}
+async function removeRecording(x){if(recorder&&recorder.state==="recording")return toast("ไม่สามารถลบขณะกำลังอัด");if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอ");let m=document.createElement("div");m.className="modal";m.innerHTML=`<div><h3>ลบวิดีโอ?</h3><p>จะลบ Order <b></b> ทั้งไฟล์วิดีโอและ Packing Log หลังจากนั้นสามารถสแกน Barcode นี้เพื่ออัดใหม่ได้</p><div class="buttons"><button id="cancel">ยกเลิก</button><button class="red" id="yes">ลบวิดีโอ</button></div></div>`;m.querySelector("b").textContent=x.barcode;document.body.appendChild(m);m.querySelector("#cancel").focus();m.querySelector("#cancel").onclick=()=>{m.remove();focusBarcode()};m.querySelector("#yes").onclick=async()=>{m.remove();try{let dir=await root.getDirectoryHandle(x.folder);try{await dir.removeEntry(x.filename)}catch(e){if(e.name!=="NotFoundError")throw e}folderSync.forget(x);await del(x.id);toast("ลบแล้ว สามารถสแกน "+x.barcode+" เพื่ออัดใหม่ได้");await render()}catch(e){toast("ลบไม่สำเร็จ: "+e.message)}finally{focusBarcode()}}}
 
 const OLD_DAYS=10;
 async function oldRecordings(){
   const rows=await all(),cutoff=Date.now()-OLD_DAYS*24*60*60*1000;
-  return rows.filter(x=>new Date(x.createdAt).getTime()<cutoff);
+  return rows.filter(x=>!x.recoveredFromFolder&&new Date(x.createdAt).getTime()<cutoff);
 }
 async function deleteOldRecordings(rows){
   if(!root||!await permission())return toast("กรุณาเลือกโฟลเดอร์วิดีโอก่อน");
@@ -160,7 +181,7 @@ async function deleteOldRecordings(rows){
     try{
       let dir=await root.getDirectoryHandle(x.folder);
       try{await dir.removeEntry(x.filename)}catch(e){if(e.name!=="NotFoundError")throw e}
-      await del(x.id); removed++;
+      folderSync.forget(x);await del(x.id); removed++;
     }catch(e){failed++}
   }
   await render();
@@ -178,14 +199,16 @@ async function checkOldVideos(){
 }
 
 
+let packingRenderSequence=0;
 async function render(){
- const rows=await all(),q=$("search").value.trim().toLowerCase();
+ const seq=++packingRenderSequence;const rows=await currentRows(),q=$("search").value.trim().toLowerCase();
  const filtered=rows.filter(x=>!q||[x.barcode,x.worker,carrierOf(x)].some(v=>String(v??"").toLowerCase().includes(q))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+ if(seq!==packingRenderSequence)return;
  $("logs").replaceChildren();
  for(const x of filtered){
   const r=document.createElement("div");r.className="logrow";
   const result=CarrierDetection.resultFor(x);
-  for(const [label,value] of [["Barcode",x.barcode],["ผู้แพ็ก",x.worker||"-"],["ขนส่ง",result.carrier],["วันเวลา",new Date(x.createdAt).toLocaleString()],["เวลาอัด",fmt(x.durationSeconds)]]){
+  for(const [label,value] of [["Barcode",x.barcode+(x.recoveredFromFolder?" • กู้จาก Folder":"")],["ผู้แพ็ก",x.worker||"-"],["ขนส่ง",result.carrier],["วันเวลา",new Date(x.createdAt).toLocaleString()],["เวลาอัด",fmt(x.durationSeconds)]]){
    const el=document.createElement("div");el.dataset.label=label;
    if(label==="ขนส่ง"){
     const badge=document.createElement("span");badge.className="carrier-hint";badge.dataset.carrier=result.carrier;badge.dataset.source=result.source;badge.textContent=result.carrier;el.appendChild(badge);
@@ -194,11 +217,16 @@ async function render(){
    r.appendChild(el);
   }
   const a=document.createElement("div"),playButton=document.createElement("button"),deleteButton=document.createElement("button");
-  a.className="actions";playButton.textContent="▶ PLAY";playButton.onclick=()=>play(x);deleteButton.textContent="ลบ";deleteButton.className="delete";deleteButton.onclick=()=>removeRecording(x);a.append(playButton,deleteButton);r.appendChild(a);$("logs").appendChild(r);
+  a.className="actions";playButton.textContent="▶ PLAY";playButton.onclick=()=>play(x);deleteButton.textContent="ลบ";deleteButton.className="delete";deleteButton.disabled=!!x.folderOnly;deleteButton.title=x.folderOnly?"แสดงจาก Folder โดยตรง ยังไม่ได้บันทึก Log":"";deleteButton.onclick=()=>removeRecording(x);a.append(playButton,deleteButton);r.appendChild(a);$("logs").appendChild(r);
  }
 }
 $("search").oninput=render;
-(async()=>{let w=await get(PREFS,"worker");if(w?.value){$("worker").value=w.value;packer=w.value;$("currentWorker").textContent=packer;$("workerStatus").textContent="ผู้แพ็ก: "+packer}let q=await get(PREFS,"quality");$("quality").value=q?.value||"720";let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}await render();setTimeout(checkOldVideos,700)})();
+$("syncFolder").onclick=async()=>{try{await syncPacking(true)}finally{focusBarcode()}};
+setInterval(()=>{if(root&&!document.hidden&&!recorder&&!stopping&&!scanBusy&&!document.querySelector(".modal"))syncPacking().catch(console.error)},60000);
+(async()=>{
+ try{let w=await get(PREFS,"worker");if(w?.value){$("worker").value=w.value;packer=w.value;$("currentWorker").textContent=packer;$("workerStatus").textContent="ผู้แพ็ก: "+packer}let q=await get(PREFS,"quality");$("quality").value=q?.value||"720";let h=await get(HANDLES,"root");if(h?.handle){root=h.handle;$("folderStatus").textContent="FOLDER: "+root.name}}catch(e){$("dbStatus").textContent="อ่านฐานข้อมูลไม่ได้: "+e.message}
+ await render();if(root)await syncPacking();setTimeout(()=>checkOldVideos().catch(console.error),700)
+})().catch(console.error);
 function recordingFormats(){return typeof MediaRecorder==="undefined"?[]:["video/mp4;codecs=avc1.42001f","video/mp4","video/webm;codecs=vp8","video/webm"].filter(x=>MediaRecorder.isTypeSupported(x))}
 $("formatStatus").textContent=recordingFormats()[0]?.startsWith("video/mp4")?"MP4 (พร้อมใช้งาน)":"WebM (สำรอง)";
 const liveSize=$("liveSize"),liveMain=$("packingMain");let normalLiveSize="standard";
@@ -214,3 +242,4 @@ for(const name of carrierNames)$("packingCarrier").add(new Option(name,name));$(
 $("packingCarrier").addEventListener("change",()=>{showPackingCarrier({carrier:$("packingCarrier").value,source:"manual",candidate:""});focusBarcode()});
 showPackingCarrier(null);
 if(document.activeElement===document.body)focusBarcode();
+
